@@ -1,0 +1,6 @@
+{
+  "name": "Blank AI Host",
+  "description": "Minimal extensible AI host architecture for Android with modular capability registry, orchestrator, and workspace engine",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
