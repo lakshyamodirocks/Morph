@@ -45,12 +45,17 @@ data class GenerationParameters(
 )
 
 /**
- * Tool definition contract for future model function calling.
+ * Tool definition contract for model function calling.
  */
 data class ModelToolDeclaration(
     val name: String,
     val description: String,
-    val parametersJsonSchema: String = "{}"
+    val parametersJsonSchema: String = "{}",
+    val capabilityId: com.example.core.capability.CapabilityId = com.example.core.capability.CapabilityId(name),
+    val riskLevel: com.example.core.security.RiskLevel = com.example.core.security.RiskLevel.LOW,
+    val requiresUserAuthorization: Boolean = (riskLevel == com.example.core.security.RiskLevel.HIGH || riskLevel == com.example.core.security.RiskLevel.CRITICAL),
+    val isAvailable: Boolean = true,
+    val executionMode: com.example.core.capability.ExecutionMode = com.example.core.capability.ExecutionMode.ASYNC
 )
 
 /**

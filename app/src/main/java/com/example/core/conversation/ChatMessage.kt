@@ -46,5 +46,10 @@ data class ChatMessage(
             role = MessageRole.TOOL,
             contents = listOf(MessageContent.ToolResult(callId, capabilityId, resultJson))
         )
+
+        fun assistantToolCall(callId: String, capabilityId: String, argumentsJson: String): ChatMessage = ChatMessage(
+            role = MessageRole.ASSISTANT,
+            contents = listOf(MessageContent.ToolCall(callId, capabilityId, argumentsJson))
+        )
     }
 }

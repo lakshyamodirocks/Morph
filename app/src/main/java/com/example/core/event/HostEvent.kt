@@ -54,4 +54,33 @@ sealed class HostEvent(
     data class CapabilityApproved(val capabilityId: String, val token: String) : HostEvent()
     data class CapabilityDenied(val capabilityId: String, val reason: String) : HostEvent()
     data class CapabilityExecuted(val capabilityId: String, val success: Boolean, val resultSummary: String) : HostEvent()
+
+    // Morph Model Tool-Calling Lifecycle Events
+    data class ModelToolRequested(val toolCallId: String, val functionName: String, val argumentsJson: String) : HostEvent()
+    data class ModelToolValidated(val toolCallId: String, val capabilityId: String) : HostEvent()
+    data class ModelToolRejected(val toolCallId: String, val reason: String, val errorClassification: String) : HostEvent()
+    data class CapabilityAuthorizationRequested(val capabilityId: String, val riskLevel: String, val message: String) : HostEvent()
+    data class CapabilityAuthorizationGranted(val capabilityId: String, val token: String) : HostEvent()
+    data class CapabilityAuthorizationDenied(val capabilityId: String, val reason: String) : HostEvent()
+    data class ModelToolExecutionStarted(val toolCallId: String, val capabilityId: String) : HostEvent()
+    data class ModelToolExecutionFinished(val toolCallId: String, val capabilityId: String, val success: Boolean, val summary: String) : HostEvent()
+    data class ModelToolExecutionFailed(val toolCallId: String, val capabilityId: String, val error: String) : HostEvent()
+
+    // External AI Communication Bridge Events
+    data class ExternalTaskReceived(val requestId: String, val taskId: String, val source: String) : HostEvent()
+    data class ExternalTaskCompleted(val requestId: String, val taskId: String, val status: String) : HostEvent()
+
+    // Morph Knowledge Vault & Durable Memory Events
+    data class VaultOpened(val vaultPath: String, val noteCount: Int) : HostEvent()
+    data class NoteCreated(val noteId: String, val title: String, val folder: String) : HostEvent()
+    data class NoteUpdated(val noteId: String, val title: String, val version: Int) : HostEvent()
+    data class NoteDeleted(val noteId: String, val title: String) : HostEvent()
+    data class NoteLinked(val sourceNoteId: String, val targetNoteId: String, val relationType: String) : HostEvent()
+    data class MemoryProposed(val proposalKey: String, val scope: String, val proposedByModel: String?) : HostEvent()
+    data class MemoryAccepted(val key: String, val scope: String) : HostEvent()
+    data class MemoryRejected(val key: String, val reason: String) : HostEvent()
+    data class MemoryConflictDetected(val key: String, val existingValue: String, val proposedValue: String) : HostEvent()
+    data class VaultIndexed(val noteCount: Int, val linkCount: Int) : HostEvent()
+    data class VaultSearchPerformed(val query: String, val matchCount: Int) : HostEvent()
+    data class VaultPersistenceError(val path: String, val error: String) : HostEvent()
 }

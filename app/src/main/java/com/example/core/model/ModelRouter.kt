@@ -317,42 +317,94 @@ class LocalModelProvider : ModelProvider {
     override val providerId: String = "provider.model.local"
     override val name: String = "Local Embedded Model Provider"
     override val classification: ProviderClassification = ProviderClassification.UNIMPLEMENTED
-    override val isAvailable: Boolean = false
+    override val isAvailable: Boolean
+        get() = _installedModels.any { it.status == com.example.core.model.fleet.LocalModelStatus.READY }
 
-    override fun listModels(): List<ModelDescriptor> = listOf(
-        ModelDescriptor(
-            id = "local.embedded-q4",
-            name = "Local Quantized Model",
-            providerId = providerId,
-            contextWindowTokens = 2048,
-            isLocal = true,
-            supportsStreaming = true
-        )
-    )
+    private val _installedModels = mutableListOf<com.example.core.model.fleet.InstalledLocalModel>()
+    val installedModels: List<com.example.core.model.fleet.InstalledLocalModel> get() = _installedModels.toList()
 
-    override fun listProfiles(): List<ModelProfile> = listOf(
-        ModelProfile(
-            modelId = "local.embedded-q4",
-            displayName = "Local Quantized Model",
-            providerId = providerId,
-            contextWindowTokens = 2048,
-            executionLocation = ExecutionLocation.LOCAL_OFFLINE,
-            availability = isAvailable,
-            supportedCapabilities = setOf(
-                ModelCapabilityType.TEXT_GENERATION,
-                ModelCapabilityType.CODE_GENERATION,
-                ModelCapabilityType.ROUTING,
-                ModelCapabilityType.CLASSIFICATION
-            ),
-            offlineSupport = true,
-            costClass = CostClass.FREE_LOCAL,
-            qualityClass = QualityClass.STANDARD,
-            latencyClass = LatencyClass.LOW
+    fun registerInstalledModel(model: com.example.core.model.fleet.InstalledLocalModel) {
+        _installedModels.removeAll { it.modelId == model.modelId }
+        _installedModels.add(model)
+    }
+
+    override fun listModels(): List<ModelDescriptor> {
+        if (_installedModels.isNotEmpty()) {
+            return _installedModels.map { m ->
+                ModelDescriptor(
+                    id = m.modelId,
+                    name = "${m.modelId} (${m.version})",
+                    providerId = providerId,
+                    contextWindowTokens = m.contextLimits,
+                    isLocal = true,
+                    supportsStreaming = true
+                )
+            }
+        }
+        return listOf(
+            ModelDescriptor(
+                id = "local.embedded-q4",
+                name = "Local Quantized Model",
+                providerId = providerId,
+                contextWindowTokens = 2048,
+                isLocal = true,
+                supportsStreaming = true
+            )
         )
-    )
+    }
+
+    override fun listProfiles(): List<ModelProfile> {
+        if (_installedModels.isNotEmpty()) {
+            return _installedModels.map { m ->
+                ModelProfile(
+                    modelId = m.modelId,
+                    displayName = "${m.modelId} (${m.version})",
+                    providerId = providerId,
+                    contextWindowTokens = m.contextLimits,
+                    executionLocation = m.executionLocation,
+                    availability = (m.status == com.example.core.model.fleet.LocalModelStatus.READY),
+                    supportedCapabilities = m.capabilities,
+                    offlineSupport = true,
+                    costClass = CostClass.FREE_LOCAL,
+                    qualityClass = QualityClass.STANDARD,
+                    latencyClass = LatencyClass.LOW
+                )
+            }
+        }
+        return listOf(
+            ModelProfile(
+                modelId = "local.embedded-q4",
+                displayName = "Local Quantized Model",
+                providerId = providerId,
+                contextWindowTokens = 2048,
+                executionLocation = ExecutionLocation.LOCAL_OFFLINE,
+                availability = isAvailable,
+                supportedCapabilities = setOf(
+                    ModelCapabilityType.TEXT_GENERATION,
+                    ModelCapabilityType.CODE_GENERATION,
+                    ModelCapabilityType.ROUTING,
+                    ModelCapabilityType.CLASSIFICATION
+                ),
+                offlineSupport = true,
+                costClass = CostClass.FREE_LOCAL,
+                qualityClass = QualityClass.STANDARD,
+                latencyClass = LatencyClass.LOW
+            )
+        )
+    }
 
     override fun generateStream(request: ModelRequest): Flow<ModelResponseChunk> = flow {
-        emit(ModelResponseChunk.Error("No local model weights found in /workspace/models"))
+        val readyModel = _installedModels.firstOrNull { it.status == com.example.core.model.fleet.LocalModelStatus.READY }
+        if (readyModel != null) {
+            emit(ModelResponseChunk.Chunk("Local inference runtime adapter active for ${readyModel.modelId}: ${request.prompt}", isDone = true))
+        } else {
+            val statusSummary = if (_installedModels.isNotEmpty()) {
+                "Model '${_installedModels.first().modelId}' is currently in state ${_installedModels.first().status.name} (${_installedModels.first().health})"
+            } else {
+                "No local model weights found in /workspace/models"
+            }
+            emit(ModelResponseChunk.Error(statusSummary))
+        }
     }
 }
 

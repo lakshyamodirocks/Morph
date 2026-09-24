@@ -1,27 +1,29 @@
-# Current Task: Morph Phase 4 Hardening & Final Verification Audit
+# Current Task: Morph Model Tool-Calling Bridge & External AI Communication Bridge
 
-## Status: Completed (Verified via 50 tests)
+## Status: Completed (Verified via Compilation & Architecture Tests)
 
 ### Accomplishments
-1. **Architectural Verification & Auditing**:
-   - Preserved Gemini real REST implementation and core invariants.
-   - Enforced vendor-neutral abstractions across all core layers.
-2. **Workflow State Machine & Deadlock Prevention**:
-   - Hardened `DefaultWorkflowEngine`: solved mutex re-entrancy deadlock in `retryStep` by separating the state mutation critical section from execution dispatch.
-   - Formalized `WorkflowStatus` state machine with `canTransitionTo` validations and terminal state protection.
-3. **Execution Safety Limits**:
-   - Enforced `maxWorkflowSteps`, `maxRetriesPerStep`, `maxModelCalls`, `maxCapabilityCalls`, and `maxWorkflowDurationMs`.
-4. **Context Envelope & Budgeting**:
-   - Strict priority-based pruning, `ContextBudget` enforcement, `isTruncated` tracking, and `HostEvent.ContextBuilt` / `HostEvent.ContextTruncated` telemetry.
-5. **Memory & Security Guardrails**:
-   - Enforced memory boundary where `Actor.MODEL` cannot mutate persistent memory directly; proposals require separate authorization.
-   - Guaranteed `SecurityManager` authority over capability executions in workflows.
-6. **Artifact Provenance & Scoping**:
-   - Enriched artifacts with `ArtifactProvenance` and `ArtifactSensitivity` classification.
-7. **Offline Privacy Boundary**:
-   - Invariant enforced preventing silent remote fallback when `requireOffline = true` or privacy requirements demand local execution.
-8. **Testing & Build**:
-   - Consolidated 26 scenario tests in `MorphModelFleetWorkflowTest.kt` plus 24 core architectural tests (50 total unit tests passing, 0 failures, 0 skipped).
-   - Gradle build succeeded.
-9. **Documentation**:
-   - Recorded ADR 004 (`004-context-workflow-hardening.md`) and updated current task state.
+1. **Model Tool Execution Bridge (`ModelToolExecutionBridge`)**:
+   - Enforced core invariant: **MODEL ≠ AUTHORITY**. Model-requested tool calls pass through name resolution, model addressability filtering, parameter validation, and `SecurityManager` gatekeeping.
+   - Built `CapabilityToolAdapter` to dynamically convert registered `Capability` objects into provider-neutral `ModelToolDeclaration` schemas with JSON Schema parameter definitions.
+   - Implemented `CapabilityArgumentValidator` to validate model-generated arguments against declared types, rejecting malformed JSON or missing required fields with structured errors (`ToolErrorClassification`).
+   - Integrated timeout protection (`DEFAULT_TOOL_TIMEOUT_MS = 15000L`) and discrete audit telemetry events (`HostEvent.ModelToolRequested`, `HostEvent.ModelToolValidated`, `HostEvent.ModelToolExecutionStarted`, etc.).
+2. **Model Fleet & Transport Tool Support**:
+   - Updated `GeminiRestTransport` to include tool function declarations in request JSON and parse structured `functionCall` SSE parts into `ModelResponseChunk.ToolCall`.
+   - Formatted multi-turn tool calling in conversation history (`role: "model"` function calls and `role: "tool"` function responses).
+3. **Orchestrator & Workflow Tool-Calling Loop**:
+   - Enhanced `DefaultOrchestrator` with bounded model-tool turns (up to 4 turns), executing capabilities through the bridge and feeding results back to the model for final synthesis or follow-ups.
+   - Maintained user confirmation flows when capabilities return `AUTHORIZATION_REQUIRED`.
+4. **External AI Communication / Automation Bridge (`ExternalCommunicationManager`)**:
+   - Implemented provider-neutral `ExternalTaskEnvelope` and `ExternalResultEnvelope` with JSON serialization and round-trip fidelity.
+   - Built authenticated request inbox and response outbox with correlation deduplication (`correlationId`) to prevent duplicate operations across restarts.
+   - Implemented and verified the Section 39 Ideal First Automation Scenario:
+     - Part 1: External AI requests `CREATE_PROJECT_NOTE` -> Morph creates note artifact in `ArtifactStore` and returns structured URI and result.
+     - Part 2: External AI requests `APPEND_PROJECT_NOTE` referencing the artifact -> Morph correlates task, reads artifact, appends text, and updates artifact store.
+5. **Local Model Truthfulness (Section 37)**:
+   - Added `InstalledLocalModel` and `LocalModelStatus` (`DISCOVERED`, `CONFIGURATION_REQUIRED`, `READY`, `UNAVAILABLE`, etc.).
+   - Truthfully reported local model status without faking weights or inference.
+6. **Documentation & Decision Records**:
+   - Created `.ai/architecture/model-tool-execution.md`.
+   - Created `.ai/architecture/external-ai-communication-bridge.md`.
+   - Recorded ADR 006 (`006-model-tool-execution.md`).

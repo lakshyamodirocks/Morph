@@ -1,14 +1,20 @@
 package com.example.core.orchestrator
 
+import com.example.core.capability.Capability
 import com.example.core.capability.CapabilityId
 import com.example.core.capability.CapabilityRegistry
+import com.example.core.capability.CapabilityToolAdapter
+import com.example.core.capability.ModelToolExecutionBridge
+import com.example.core.capability.ToolErrorClassification
 import com.example.core.conversation.ChatMessage
 import com.example.core.conversation.ConversationCore
 import com.example.core.event.EventBus
 import com.example.core.event.HostEvent
+import com.example.core.model.ModelProvider
 import com.example.core.model.ModelRequest
 import com.example.core.model.ModelResponseChunk
 import com.example.core.model.ModelRouter
+import com.example.core.model.ModelToolCall
 import com.example.core.model.ProviderClassification
 import com.example.core.operation.Actor
 import com.example.core.operation.Operation
@@ -54,7 +60,8 @@ class DefaultOrchestrator(
     private val securityManager: SecurityManager,
     private val eventBus: EventBus,
     private val operationEngine: OperationEngine,
-    private val workspaceManager: WorkspaceManager
+    private val workspaceManager: WorkspaceManager,
+    private val toolExecutionBridge: ModelToolExecutionBridge = ModelToolExecutionBridge(capabilityRegistry, securityManager, eventBus)
 ) : Orchestrator {
 
     private val mutex = Mutex()
@@ -171,16 +178,26 @@ class DefaultOrchestrator(
                 }
             }
 
-            // 3. Invoke Model Router for final response / synthesis
+            // 3. Model Loop with Capability Tools (Section 8, 10)
             val currentThread = conversationCore.activeThread.value
-            val history = currentThread?.messages?.dropLast(1) ?: emptyList()
-            val modelReq = ModelRequest(
-                prompt = userPrompt,
-                conversationHistory = history
-            )
-            val modelProvider = modelRouter.route(modelReq)
+            val workingHistory = (currentThread?.messages?.dropLast(1) ?: emptyList()).toMutableList()
+            val availableTools = CapabilityToolAdapter.toModelTools(capabilityRegistry)
 
-            if (modelProvider != null) {
+            val maxTurns = 4
+            var turn = 0
+            var finalGeneratedText = ""
+            var lastModelProvider: ModelProvider? = null
+
+            while (turn < maxTurns) {
+                turn++
+                val modelReq = ModelRequest(
+                    prompt = if (turn == 1) userPrompt else "",
+                    conversationHistory = workingHistory,
+                    tools = availableTools
+                )
+                val modelProvider = modelRouter.route(modelReq) ?: break
+                lastModelProvider = modelProvider
+
                 val modelId = modelProvider.listModels().firstOrNull()?.id ?: "default-model"
                 eventBus.publish(
                     HostEvent.ModelStarted(
@@ -191,12 +208,16 @@ class DefaultOrchestrator(
                 )
 
                 val responseBuilder = StringBuilder()
+                val toolCalls = mutableListOf<ModelToolCall>()
                 var streamError: ModelResponseChunk.Error? = null
 
                 modelProvider.generateStream(modelReq).collect { chunk ->
                     when (chunk) {
                         is ModelResponseChunk.Chunk -> {
                             responseBuilder.append(chunk.text)
+                        }
+                        is ModelResponseChunk.ToolCall -> {
+                            toolCalls.add(chunk.toolCall)
                         }
                         is ModelResponseChunk.Error -> {
                             streamError = chunk
@@ -208,24 +229,90 @@ class DefaultOrchestrator(
                 if (streamError != null) {
                     eventBus.publish(HostEvent.Error("ModelProvider", streamError!!.message, streamError!!.throwable))
                     eventBus.publish(HostEvent.ModelFinished(modelId = modelId, success = false))
-
                     val errorNotice = "Model provider error (${modelProvider.name}): ${streamError!!.message}"
                     conversationCore.appendMessage(ChatMessage.system(errorNotice))
-
                     return OrchestratorResult.Error(errorNotice, streamError!!.throwable)
                 }
 
                 eventBus.publish(HostEvent.ModelFinished(modelId = modelId, success = true))
+                val turnText = responseBuilder.toString().trim()
+                if (turnText.isNotEmpty()) {
+                    finalGeneratedText = turnText
+                }
 
-                val generatedText = responseBuilder.toString().trim()
+                if (toolCalls.isEmpty()) {
+                    // Model finished generating without requesting any further tools
+                    break
+                }
+
+                // Process returned tool calls
+                var authRequiredResult: OrchestratorResult.AuthorizationRequired? = null
+                for (toolCall in toolCalls) {
+                    workingHistory.add(
+                        ChatMessage.assistantToolCall(
+                            callId = toolCall.callId,
+                            capabilityId = toolCall.functionName,
+                            argumentsJson = toolCall.argumentsJson
+                        )
+                    )
+
+                    val toolResult = toolExecutionBridge.executeToolCall(
+                        toolCall = toolCall,
+                        caller = "orchestrator",
+                        traceId = plan.planId,
+                        providedTokens = providedTokens
+                    )
+
+                    if (toolResult.errorClassification == ToolErrorClassification.AUTHORIZATION_REQUIRED) {
+                        val capId = toolResult.capabilityId
+                        val cap = capabilityRegistry.getCapability(capId)
+                        val auth = securityManager.checkCapabilityAuthorization(
+                            capability = cap ?: Capability(capId, capId.value, ""),
+                            caller = "orchestrator",
+                            providedTokens = providedTokens
+                        )
+                        val token = if (auth is AuthorizationDecision.RequiresUserConfirmation) auth.confirmationToken else ""
+                        authRequiredResult = OrchestratorResult.AuthorizationRequired(
+                            message = toolResult.errorMessage ?: "User authorization required",
+                            confirmationToken = token,
+                            pendingStep = ExecutionStep(
+                                id = toolCall.callId,
+                                description = "Execute ${toolCall.functionName}",
+                                capabilityId = capId
+                            )
+                        )
+                        break
+                    }
+
+                    val summary = if (toolResult.success) {
+                        toolResult.rawOutput.ifEmpty { "Tool execution completed successfully" }
+                    } else {
+                        "Tool execution failed: ${toolResult.errorMessage}"
+                    }
+                    results.add("[Tool ${toolCall.functionName}]: $summary")
+
+                    workingHistory.add(
+                        ChatMessage.toolResult(
+                            callId = toolCall.callId,
+                            capabilityId = toolCall.functionName,
+                            resultJson = toolResult.toResultJson()
+                        )
+                    )
+                }
+
+                if (authRequiredResult != null) {
+                    return authRequiredResult
+                }
+            }
+
+            if (lastModelProvider != null) {
                 val extraInfo = if (results.isNotEmpty()) "\n\n[Tool Execution Results]:\n" + results.joinToString("\n") else ""
-                val fullResponse = if (generatedText.isNotEmpty()) "$generatedText$extraInfo" else extraInfo.ifEmpty { "Model returned empty response." }
+                val fullResponse = if (finalGeneratedText.isNotEmpty()) "$finalGeneratedText$extraInfo" else extraInfo.ifEmpty { "Model completed turn." }
 
-                // Truthful classification attribution
-                if (modelProvider.classification == ProviderClassification.REAL) {
+                if (lastModelProvider.classification == ProviderClassification.REAL) {
                     conversationCore.appendMessage(ChatMessage.assistant(fullResponse))
                 } else {
-                    conversationCore.appendMessage(ChatMessage.system("Provider [${modelProvider.name}] (STUB): $fullResponse"))
+                    conversationCore.appendMessage(ChatMessage.system("Provider [${lastModelProvider.name}] (STUB): $fullResponse"))
                 }
 
                 OrchestratorResult.Completed(

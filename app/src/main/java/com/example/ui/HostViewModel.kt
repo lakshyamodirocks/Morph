@@ -25,7 +25,7 @@ class HostViewModel(
     private val _uiState = MutableStateFlow(
         HostUiState(
             kernelStatus = KernelStatus.READY,
-            statusMessage = "Blank AI Host Kernel active. Awaiting orchestrator prompt."
+            statusMessage = "Morph Host Kernel active. Awaiting orchestrator prompt."
         )
     )
     val uiState: StateFlow<HostUiState> = _uiState.asStateFlow()

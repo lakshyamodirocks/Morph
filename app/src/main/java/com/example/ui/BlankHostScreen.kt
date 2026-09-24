@@ -237,7 +237,7 @@ private fun HostTopBar(uiState: HostUiState) {
                 Spacer(modifier = Modifier.width(8.dp))
                 Column {
                     Text(
-                        text = "BLANK AI HOST",
+                        text = "MORPH",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.sp,
@@ -297,7 +297,7 @@ private fun MinimalBlankCanvas(
         ) {
             Icon(
                 imageVector = Icons.Default.Terminal,
-                contentDescription = "Blank AI Host Core",
+                contentDescription = "Morph Core",
                 tint = Indigo400,
                 modifier = Modifier.size(36.dp)
             )
@@ -306,7 +306,7 @@ private fun MinimalBlankCanvas(
         Spacer(modifier = Modifier.height(20.dp))
 
         Text(
-            text = "Blank AI Host",
+            text = "Morph",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface
@@ -315,7 +315,7 @@ private fun MinimalBlankCanvas(
         Spacer(modifier = Modifier.height(6.dp))
 
         Text(
-            text = "Minimal autonomous host kernel.",
+            text = "Capability-based AI runtime & workspace.",
             style = MaterialTheme.typography.bodyMedium,
             color = Slate400
         )

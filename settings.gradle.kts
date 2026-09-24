@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Blank AI Host"
+rootProject.name = "Morph"
 
 include(":app")

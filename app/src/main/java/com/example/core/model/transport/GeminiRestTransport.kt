@@ -86,19 +86,9 @@ class GeminiRestTransport(
                     if (jsonPayload.isEmpty() || jsonPayload == "[DONE]") continue
 
                     try {
-                        val parsed = JSONObject(jsonPayload)
-                        val candidates = parsed.optJSONArray("candidates")
-                        if (candidates != null && candidates.length() > 0) {
-                            val candidate = candidates.getJSONObject(0)
-                            val content = candidate.optJSONObject("content")
-                            val parts = content?.optJSONArray("parts")
-                            if (parts != null && parts.length() > 0) {
-                                val firstPart = parts.getJSONObject(0)
-                                val text = firstPart.optString("text", "")
-                                if (text.isNotEmpty()) {
-                                    emit(ModelResponseChunk.Chunk(text = text))
-                                }
-                            }
+                        val chunks = parseSsePayload(jsonPayload)
+                        for (c in chunks) {
+                            emit(c)
                         }
                     } catch (e: Exception) {
                         // Skip malformed chunk in SSE stream without terminating connection
@@ -113,32 +103,128 @@ class GeminiRestTransport(
         }
     }.flowOn(Dispatchers.IO)
 
-    private fun buildRequestBodyJson(request: ModelRequest): JSONObject {
+    /**
+     * Parses a single SSE JSON payload into ModelResponseChunk items.
+     * Handles both text content and structured functionCall objects.
+     */
+    fun parseSsePayload(jsonPayload: String): List<ModelResponseChunk> {
+        val results = mutableListOf<ModelResponseChunk>()
+        val parsed = JSONObject(jsonPayload)
+        val candidates = parsed.optJSONArray("candidates")
+        if (candidates != null && candidates.length() > 0) {
+            val candidate = candidates.getJSONObject(0)
+            val content = candidate.optJSONObject("content")
+            val parts = content?.optJSONArray("parts")
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    val part = parts.getJSONObject(i)
+                    val text = part.optString("text", "")
+                    if (text.isNotEmpty()) {
+                        results.add(ModelResponseChunk.Chunk(text = text))
+                    }
+                    val functionCall = part.optJSONObject("functionCall")
+                    if (functionCall != null) {
+                        val fnName = functionCall.optString("name", "")
+                        val argsObj = functionCall.optJSONObject("args") ?: JSONObject()
+                        if (fnName.isNotEmpty()) {
+                            results.add(
+                                ModelResponseChunk.ToolCall(
+                                    toolCall = com.example.core.model.ModelToolCall(
+                                        callId = "call-${java.util.UUID.randomUUID().toString().take(8)}",
+                                        functionName = fnName,
+                                        argumentsJson = argsObj.toString()
+                                    ),
+                                    isDone = true
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return results
+    }
+
+    fun buildRequestBodyJson(request: ModelRequest): JSONObject {
         val root = JSONObject()
         val contentsArray = JSONArray()
 
         // Include last turns of conversation history for multi-turn reasoning
         val recentHistory = request.conversationHistory.takeLast(10)
         for (msg in recentHistory) {
-            val role = if (msg.role == MessageRole.USER) "user" else "model"
-            val text = msg.textSummary()
-            if (text.isNotBlank()) {
-                val contentObj = JSONObject()
-                contentObj.put("role", role)
-                val partsArray = JSONArray()
-                partsArray.put(JSONObject().put("text", text))
-                contentObj.put("parts", partsArray)
-                contentsArray.put(contentObj)
+            when (msg.role) {
+                MessageRole.USER -> {
+                    val text = msg.textSummary()
+                    if (text.isNotBlank()) {
+                        val contentObj = JSONObject()
+                        contentObj.put("role", "user")
+                        val partsArray = JSONArray()
+                        partsArray.put(JSONObject().put("text", text))
+                        contentObj.put("parts", partsArray)
+                        contentsArray.put(contentObj)
+                    }
+                }
+                MessageRole.ASSISTANT -> {
+                    val contentObj = JSONObject()
+                    contentObj.put("role", "model")
+                    val partsArray = JSONArray()
+                    for (c in msg.contents) {
+                        when (c) {
+                            is com.example.core.conversation.MessageContent.Text -> {
+                                if (c.text.isNotBlank()) {
+                                    partsArray.put(JSONObject().put("text", c.text))
+                                }
+                            }
+                            is com.example.core.conversation.MessageContent.ToolCall -> {
+                                val funcCall = JSONObject()
+                                funcCall.put("name", c.capabilityId.replace('.', '_'))
+                                try {
+                                    funcCall.put("args", JSONObject(c.argumentsJson))
+                                } catch (e: Exception) {
+                                    funcCall.put("args", JSONObject())
+                                }
+                                partsArray.put(JSONObject().put("functionCall", funcCall))
+                            }
+                            else -> Unit
+                        }
+                    }
+                    if (partsArray.length() > 0) {
+                        contentObj.put("parts", partsArray)
+                        contentsArray.put(contentObj)
+                    }
+                }
+                MessageRole.TOOL -> {
+                    val contentObj = JSONObject()
+                    contentObj.put("role", "tool")
+                    val partsArray = JSONArray()
+                    for (c in msg.contents) {
+                        if (c is com.example.core.conversation.MessageContent.ToolResult) {
+                            val funcResp = JSONObject()
+                            funcResp.put("name", c.capabilityId.replace('.', '_'))
+                            val respObj = JSONObject()
+                            respObj.put("output", c.resultJson)
+                            funcResp.put("response", respObj)
+                            partsArray.put(JSONObject().put("functionResponse", funcResp))
+                        }
+                    }
+                    if (partsArray.length() > 0) {
+                        contentObj.put("parts", partsArray)
+                        contentsArray.put(contentObj)
+                    }
+                }
+                else -> Unit
             }
         }
 
-        // Add current user prompt
-        val currentContent = JSONObject()
-        currentContent.put("role", "user")
-        val currentParts = JSONArray()
-        currentParts.put(JSONObject().put("text", request.prompt))
-        currentContent.put("parts", currentParts)
-        contentsArray.put(currentContent)
+        // Add current user prompt if not empty
+        if (request.prompt.isNotBlank()) {
+            val currentContent = JSONObject()
+            currentContent.put("role", "user")
+            val currentParts = JSONArray()
+            currentParts.put(JSONObject().put("text", request.prompt))
+            currentContent.put("parts", currentParts)
+            contentsArray.put(currentContent)
+        }
 
         root.put("contents", contentsArray)
 
@@ -149,6 +235,27 @@ class GeminiRestTransport(
             sysParts.put(JSONObject().put("text", request.systemInstruction))
             systemObj.put("parts", sysParts)
             root.put("systemInstruction", systemObj)
+        }
+
+        // Tools (Function Declarations)
+        if (request.tools.isNotEmpty()) {
+            val toolsArray = JSONArray()
+            val toolObj = JSONObject()
+            val funcDeclarations = JSONArray()
+            for (tool in request.tools) {
+                val funcObj = JSONObject()
+                funcObj.put("name", tool.name)
+                funcObj.put("description", tool.description)
+                try {
+                    funcObj.put("parameters", JSONObject(tool.parametersJsonSchema))
+                } catch (e: Exception) {
+                    funcObj.put("parameters", JSONObject().put("type", "OBJECT"))
+                }
+                funcDeclarations.put(funcObj)
+            }
+            toolObj.put("functionDeclarations", funcDeclarations)
+            toolsArray.put(toolObj)
+            root.put("tools", toolsArray)
         }
 
         // Generation config

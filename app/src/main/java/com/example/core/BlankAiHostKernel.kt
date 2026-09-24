@@ -57,7 +57,8 @@ class BlankAiHostKernel(
     val workspaceManager: WorkspaceManager = DefaultWorkspaceManager(context?.filesDir)
     val capabilityRegistry: CapabilityRegistry = DefaultCapabilityRegistry()
     val modelRouter: ModelRouter = DefaultModelRouter()
-    val memoryStore: MemoryStore = DefaultMemoryStore(securityManager)
+    val vaultManager: com.example.core.vault.VaultManager = com.example.core.vault.DefaultVaultManager(workspaceManager, eventBus)
+    val memoryStore: MemoryStore = DefaultMemoryStore(securityManager, vaultManager, eventBus)
     val artifactStore: ArtifactStore = DefaultArtifactStore(workspaceManager)
     val contextBuilder: ContextBuilder = DefaultContextBuilder(eventBus)
     val workflowPlanner: WorkflowPlanner = DefaultWorkflowPlanner()
@@ -70,6 +71,18 @@ class BlankAiHostKernel(
         eventBus = eventBus
     )
 
+    val toolExecutionBridge: com.example.core.capability.ModelToolExecutionBridge =
+        com.example.core.capability.ModelToolExecutionBridge(capabilityRegistry, securityManager, eventBus)
+
+    val externalCommunicationManager: com.example.core.external.ExternalCommunicationManager =
+        com.example.core.external.ExternalCommunicationManager(
+            capabilityRegistry = capabilityRegistry,
+            securityManager = securityManager,
+            artifactStore = artifactStore,
+            workspaceManager = workspaceManager,
+            eventBus = eventBus
+        )
+
     val orchestrator: Orchestrator = DefaultOrchestrator(
         conversationCore = conversationCore,
         capabilityRegistry = capabilityRegistry,
@@ -77,7 +90,8 @@ class BlankAiHostKernel(
         securityManager = securityManager,
         eventBus = eventBus,
         operationEngine = operationEngine,
-        workspaceManager = workspaceManager
+        workspaceManager = workspaceManager,
+        toolExecutionBridge = toolExecutionBridge
     )
 
     private val kernelScope = CoroutineScope(Dispatchers.Default)

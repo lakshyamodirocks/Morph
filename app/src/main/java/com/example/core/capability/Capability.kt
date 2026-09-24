@@ -19,5 +19,6 @@ data class Capability(
     val lifecycleState: CapabilityState = CapabilityState.AVAILABLE,
     val boundProviderId: ProviderId? = null,
     val availableProviderIds: List<ProviderId> = emptyList(),
-    val tags: Set<String> = emptySet()
+    val tags: Set<String> = emptySet(),
+    val isModelAddressable: Boolean = true
 )

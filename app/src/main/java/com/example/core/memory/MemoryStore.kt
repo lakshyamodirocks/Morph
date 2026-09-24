@@ -104,7 +104,9 @@ interface MemoryStore {
  * Strictly enforces actor authorization: MODEL actors cannot mutate memory directly.
  */
 class DefaultMemoryStore(
-    private val securityManager: SecurityManager? = null
+    private val securityManager: SecurityManager? = null,
+    private val vaultManager: com.example.core.vault.VaultManager? = null,
+    private val eventBus: com.example.core.event.EventBus? = null
 ) : MemoryStore {
 
     private val mutex = Mutex()
@@ -143,8 +145,27 @@ class DefaultMemoryStore(
     ): MemoryProposalDecision = mutex.withLock {
         // Architectural Invariant: Models can NEVER directly authorize persistent memory mutations!
         if (authorizingActor == Actor.MODEL) {
+            eventBus?.publish(
+                com.example.core.event.HostEvent.MemoryRejected(
+                    key = proposal.key,
+                    reason = "Authorizing actor cannot be MODEL. Morph security requires USER or SYSTEM authorization."
+                )
+            )
             return@withLock MemoryProposalDecision.Rejected(
                 "Authorizing actor cannot be MODEL. Morph security requires USER or SYSTEM authorization."
+            )
+        }
+
+        val existing = storage[compoundKey(proposal.scope, proposal.key)]
+        var conflictStatus = com.example.core.vault.VaultConflictStatus.CONSISTENT
+        if (existing != null && existing.value != proposal.value) {
+            conflictStatus = com.example.core.vault.VaultConflictStatus.CONFLICTED
+            eventBus?.publish(
+                com.example.core.event.HostEvent.MemoryConflictDetected(
+                    key = proposal.key,
+                    existingValue = existing.value,
+                    proposedValue = proposal.value
+                )
             )
         }
 
@@ -159,6 +180,47 @@ class DefaultMemoryStore(
 
         storage[compoundKey(proposal.scope, proposal.key)] = entry
         _entries.value = storage.values.toList()
+
+        // Sync with Morph Vault
+        vaultManager?.let { vm ->
+            val noteId = "memory-${proposal.scope.name.lowercase()}-${proposal.key.lowercase().replace(" ", "-")}"
+            val vaultNote = com.example.core.vault.VaultNote(
+                id = noteId,
+                folder = com.example.core.vault.VaultFolder.MEMORY,
+                title = "Memory: ${proposal.key}",
+                content = """
+                    # Memory: ${proposal.key}
+                    
+                    **Scope:** ${proposal.scope.name}
+                    **Category:** ${proposal.category}
+                    **Value:**
+                    ```
+                    ${proposal.value}
+                    ```
+                    
+                    **Rationale:** ${proposal.rationale ?: "Direct memory write"}
+                """.trimIndent(),
+                type = com.example.core.vault.VaultNoteType.MEMORY,
+                metadata = com.example.core.vault.VaultNoteMetadata(
+                    id = noteId,
+                    type = com.example.core.vault.VaultNoteType.MEMORY,
+                    title = "Memory: ${proposal.key}",
+                    tags = listOf("memory", proposal.scope.name.lowercase(), proposal.category),
+                    customProperties = mapOf("scope" to proposal.scope.name, "key" to proposal.key)
+                ),
+                conflictStatus = conflictStatus,
+                provenance = com.example.core.vault.VaultProvenance(
+                    source = "MemoryStore",
+                    author = authorizingActor.name,
+                    actor = authorizingActor.name,
+                    model = proposal.proposedByModel,
+                    reason = proposal.rationale
+                )
+            )
+            runCatching { vm.saveNote(vaultNote, authorizingActor) }
+        }
+
+        eventBus?.publish(com.example.core.event.HostEvent.MemoryAccepted(key = proposal.key, scope = proposal.scope.name))
         MemoryProposalDecision.Approved(entry)
     }
 
@@ -174,6 +236,17 @@ class DefaultMemoryStore(
             return false
         }
 
+        val existing = storage[compoundKey(scope, key)]
+        if (existing != null && existing.value != value) {
+            eventBus?.publish(
+                com.example.core.event.HostEvent.MemoryConflictDetected(
+                    key = key,
+                    existingValue = existing.value,
+                    proposedValue = value
+                )
+            )
+        }
+
         val entry = MemoryEntry(
             key = key,
             value = value,
@@ -185,6 +258,30 @@ class DefaultMemoryStore(
 
         storage[compoundKey(scope, key)] = entry
         _entries.value = storage.values.toList()
+
+        vaultManager?.let { vm ->
+            val noteId = "memory-${scope.name.lowercase()}-${key.lowercase().replace(" ", "-")}"
+            val vaultNote = com.example.core.vault.VaultNote(
+                id = noteId,
+                folder = com.example.core.vault.VaultFolder.MEMORY,
+                title = "Memory: $key",
+                content = "### $key\n\n$value",
+                type = com.example.core.vault.VaultNoteType.MEMORY,
+                metadata = com.example.core.vault.VaultNoteMetadata(
+                    id = noteId,
+                    type = com.example.core.vault.VaultNoteType.MEMORY,
+                    title = "Memory: $key",
+                    tags = listOf("memory", scope.name.lowercase(), category)
+                ),
+                provenance = com.example.core.vault.VaultProvenance(
+                    source = "MemoryStore",
+                    author = actor.name,
+                    actor = actor.name
+                )
+            )
+            runCatching { vm.saveNote(vaultNote, actor) }
+        }
+
         true
     }
 
@@ -196,6 +293,10 @@ class DefaultMemoryStore(
         val removed = storage.remove(compoundKey(scope, key)) != null
         if (removed) {
             _entries.value = storage.values.toList()
+            vaultManager?.let { vm ->
+                val noteId = "memory-${scope.name.lowercase()}-${key.lowercase().replace(" ", "-")}"
+                runCatching { vm.deleteNote(noteId, actor) }
+            }
         }
         removed
     }
