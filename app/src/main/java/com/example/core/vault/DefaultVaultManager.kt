@@ -32,7 +32,7 @@ class DefaultVaultManager(
     private val _indexedFolders = MutableStateFlow<List<String>>(VaultFolder.ALL_STANDARD)
     override val indexedFolders: StateFlow<List<String>> = _indexedFolders.asStateFlow()
 
-    override suspend fun initializeVault() = mutex.withLock {
+    override suspend fun initializeVault(): Unit = mutex.withLock {
         // Ensure all 17 canonical directories exist in workspace
         for (folder in VaultFolder.ALL_STANDARD) {
             val dirPath = "${VaultFolder.ROOT}/$folder"
@@ -444,7 +444,7 @@ class DefaultVaultManager(
         return export
     }
 
-    private fun recomputeGraphAndBacklinks() {
+    private suspend fun recomputeGraphAndBacklinks() {
         backlinkIndex.clear()
         var totalLinks = 0
 
