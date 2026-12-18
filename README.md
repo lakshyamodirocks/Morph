@@ -1,5 +1,7 @@
 # Morph
 
+[![ci](https://github.com/lakshyamodirocks/Morph/actions/workflows/ci.yml/badge.svg)](https://github.com/lakshyamodirocks/Morph/actions/workflows/ci.yml)
+
 An Android runtime and workspace where the AI model is one interchangeable provider, and Morph itself owns authority, capabilities, memory, operations and the audit trail.
 
 The principle, from the first design decision in this repository: **the model is not the authority.** A model proposes; a capability layer with declared permissions and risk levels decides; every mutable operation records its before and after state so it can be audited and undone.
@@ -20,9 +22,9 @@ Scaffold, not a product. Honest numbers:
 |---|---|
 | Language | Kotlin, Jetpack Compose, single Gradle module |
 | Source | 70 Kotlin files, about 11,700 lines |
-| Tests | 61 unit tests across 8 test files |
+| Tests | 51 unit tests run green in CI (8 test files; Robolectric ones pinned to SDK 35) |
 | Run on a device | Not yet |
-| Commits | 3, on 23 and 24 September 2026, built in Google AI Studio and exported |
+| Commits | 3 in September 2026 (built in Google AI Studio and exported); first CI on 18 Dec 2026 found two compile errors, now fixed |
 | Licence | MIT |
 
 What exists in code: the capability registry with risk levels, the security and authorization manager, the operation engine with before/after recording, the orchestrator that turns a prompt into an execution plan and checks authorization per step, a vendor-neutral model router with a real Gemini REST transport and a classified stub, an Obsidian-style Markdown vault for workspace and memory where model memory proposals require Morph-side acceptance, a declarative UI intermediate representation for runtime UI changes.
